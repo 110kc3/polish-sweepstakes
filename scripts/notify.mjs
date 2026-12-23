@@ -45,58 +45,75 @@ export function formatTelegramMessage(item) {
          `[Przejdź do konkursu](${link})`;
 }
 
+function configuredChannels({ discordWebhookUrl, telegramToken, telegramChatId }) {
+  const channels = [];
+  if (discordWebhookUrl) {
+    channels.push({ name: 'discord', url: discordWebhookUrl, buildBody: buildDiscordPayload });
+  }
+  if (telegramToken && telegramChatId) {
+    channels.push({
+      name: 'telegram',
+      url: `https://api.telegram.org/bot${telegramToken}/sendMessage`,
+      buildBody: item => ({
+        chat_id: telegramChatId,
+        text: formatTelegramMessage(item),
+        parse_mode: 'MarkdownV2',
+        disable_web_page_preview: false,
+      }),
+    });
+  }
+  return channels;
+}
+
+async function deliver(channel, item, fetchFn) {
+  try {
+    const response = await fetchFn(channel.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(channel.buildBody(item)),
+    });
+    if (response?.ok) return true;
+    console.error(`Failed to send ${channel.name} alert for ${item.id}: HTTP ${response?.status}`);
+  } catch (err) {
+    console.error(`Failed to send ${channel.name} alert for ${item.id}: ${err.cause?.code ?? err.name}`);
+  }
+  return false;
+}
+
 export async function dispatchNotifications({
   newContests = [],
   discordWebhookUrl = process.env.DISCORD_WEBHOOK_URL,
   telegramToken = process.env.TELEGRAM_BOT_TOKEN,
   telegramChatId = process.env.TELEGRAM_CHAT_ID,
   fetchFn = globalThis.fetch,
+  pendingChannelsById = new Map(),
+  onDelivered = async () => {},
 } = {}) {
-  const results = { discordSent: 0, telegramSent: 0, totalNew: newContests.length };
+  const channels = configuredChannels({ discordWebhookUrl, telegramToken, telegramChatId });
+  const sent = { discord: 0, telegram: 0 };
+  let failed = 0;
 
-  if (!newContests || newContests.length === 0) {
-    return results;
-  }
-
-  if (discordWebhookUrl) {
-    for (const item of newContests) {
-      try {
-        const payload = buildDiscordPayload(item);
-        const res = await fetchFn(discordWebhookUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        if (res && res.ok) results.discordSent++;
-      } catch (err) {
-        console.error(`Failed to send Discord alert for ${item.id}:`, err.message);
+  for (const item of newContests) {
+    const pending = new Set(pendingChannelsById.get(item.id) ?? channels.map(channel => channel.name));
+    for (const channel of channels) {
+      if (!pending.has(channel.name)) continue;
+      if (await deliver(channel, item, fetchFn)) {
+        sent[channel.name]++;
+        pending.delete(channel.name);
+        await onDelivered(item.id, [...pending]);
+      } else {
+        failed++;
       }
     }
   }
 
-  if (telegramToken && telegramChatId) {
-    const url = `https://api.telegram.org/bot${telegramToken}/sendMessage`;
-    for (const item of newContests) {
-      try {
-        const text = formatTelegramMessage(item);
-        const res = await fetchFn(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            chat_id: telegramChatId,
-            text,
-            parse_mode: 'MarkdownV2',
-            disable_web_page_preview: false,
-          }),
-        });
-        if (res && res.ok) results.telegramSent++;
-      } catch (err) {
-        console.error(`Failed to send Telegram alert for ${item.id}:`, err.message);
-      }
-    }
-  }
-
-  return results;
+  return {
+    discordSent: sent.discord,
+    telegramSent: sent.telegram,
+    failed,
+    channelCount: channels.length,
+    totalNew: newContests.length,
+  };
 }
 
 export function datasetItems(dataset) {
@@ -104,6 +121,25 @@ export function datasetItems(dataset) {
     throw new Error('data/lotteries.json has no items list');
   }
   return dataset.items;
+}
+
+async function readNotifiedCache(cachePath) {
+  let cacheText;
+  try {
+    cacheText = await fs.readFile(cachePath, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+  const entries = JSON.parse(cacheText);
+  if (!Array.isArray(entries)) throw new Error('data/.notified_cache.json is not a list');
+  return entries;
+}
+
+async function writeNotifiedCache(cachePath, entries) {
+  const temporaryPath = `${cachePath}.tmp`;
+  await fs.writeFile(temporaryPath, JSON.stringify(entries, null, 2));
+  await fs.rename(temporaryPath, cachePath);
 }
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
@@ -121,20 +157,33 @@ if (isMain) {
   }
   const currentItems = datasetItems(JSON.parse(datasetText));
 
-  let previousItems = [];
-  try {
-    previousItems = JSON.parse(await fs.readFile(cachePath, 'utf8'));
-  } catch {
+  const notifiedEntries = await readNotifiedCache(cachePath);
+  if (notifiedEntries === null) {
     console.log('Initializing notification cache baseline...');
-    await fs.writeFile(cachePath, JSON.stringify(currentItems.map(i => ({ id: i.id })), null, 2));
+    await writeNotifiedCache(cachePath, currentItems.map(({ id }) => ({ id })));
     process.exit(0);
   }
 
-  const newItems = findNewContests(previousItems, currentItems);
-  console.log(`Found ${newItems.length} new contests.`);
+  const entriesById = new Map(notifiedEntries.map(entry => [entry.id, entry]));
+  const pendingChannelsById = new Map(
+    notifiedEntries.filter(entry => entry.pending?.length).map(entry => [entry.id, entry.pending]),
+  );
+  const completedEntries = notifiedEntries.filter(entry => !entry.pending?.length);
+  const unsentItems = findNewContests(completedEntries, currentItems);
+  const retryCount = unsentItems.filter(item => pendingChannelsById.has(item.id)).length;
+  console.log(`Found ${unsentItems.length - retryCount} new contests and ${retryCount} partly sent contests.`);
 
-  const stats = await dispatchNotifications({ newContests: newItems });
-  console.log(`Dispatched: ${stats.discordSent} Discord, ${stats.telegramSent} Telegram.`);
-
-  await fs.writeFile(cachePath, JSON.stringify(currentItems.map(i => ({ id: i.id })), null, 2));
+  const stats = await dispatchNotifications({
+    newContests: unsentItems,
+    pendingChannelsById,
+    onDelivered: async (id, pending) => {
+      entriesById.set(id, pending.length ? { id, pending } : { id });
+      await writeNotifiedCache(cachePath, [...entriesById.values()]);
+    },
+  });
+  if (stats.channelCount === 0) {
+    console.log('No notification channel is configured; contests stay unsent.');
+  }
+  console.log(`Dispatched: ${stats.discordSent} Discord, ${stats.telegramSent} Telegram, ${stats.failed} failed.`);
+  if (stats.failed > 0) console.log('The next run sends the failed messages again.');
 }

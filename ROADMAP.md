@@ -68,6 +68,7 @@ flowchart TD
     ```
   - **Telegram Bot API:** Dispatches MarkdownV2 messages via `https://api.telegram.org/bot<TOKEN>/sendMessage`.
   - **Reliability:** Silently skips if `DISCORD_WEBHOOK_URL` or `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` repository secrets are not configured. Never breaks or fails the CI deployment.
+  - **Delivery state:** `data/.notified_cache.json` records a contest per accepted message. Failed messages are sent again on the next run, only to the channel that failed.
 
 ---
 

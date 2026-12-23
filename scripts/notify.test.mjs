@@ -138,13 +138,14 @@ async function runNotify(cwd, discordWebhookUrl) {
   return { code, output };
 }
 
-async function withDiscordStub(run) {
+async function withDiscordStub(run, statusFor = () => 204) {
   const payloads = [];
   const server = http.createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
-    payloads.push(JSON.parse(body));
-    response.writeHead(204).end();
+    const payload = JSON.parse(body);
+    payloads.push(payload);
+    response.writeHead(statusFor(payload, payloads.length)).end();
   });
   await new Promise(resolve => { server.listen(0, '127.0.0.1', resolve); });
   try {
@@ -196,4 +197,126 @@ test('the notify command fails on a dataset without an items list', async () => 
   } finally {
     await fs.rm(cwd, { recursive: true, force: true });
   }
+});
+
+async function withNotifyWorkspace(run) {
+  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'notify-'));
+  const dataPath = path.join(cwd, 'data', 'lotteries.json');
+  const cachePath = path.join(cwd, 'data', '.notified_cache.json');
+  const contest = id => ({ id, title: id, url: `https://source.example/${id}` });
+  try {
+    await fs.mkdir(path.dirname(dataPath));
+    await run({
+      cwd,
+      cachePath,
+      publish: (...ids) => fs.writeFile(dataPath, JSON.stringify({ items: ids.map(contest) })),
+      readCache: async () => JSON.parse(await fs.readFile(cachePath, 'utf8')),
+    });
+  } finally {
+    await fs.rm(cwd, { recursive: true, force: true });
+  }
+}
+
+const sentUrls = payloads => payloads.map(payload => payload.embeds[0].url);
+
+test('the notify command sends only the failed contests again', async () => {
+  await withNotifyWorkspace(async ({ cwd, publish, readCache }) => {
+    let secondContestFails = true;
+    const statusFor = payload => (payload.embeds[0].url.endsWith('/second') && secondContestFails ? 500 : 204);
+    await withDiscordStub(async (webhookUrl, payloads) => {
+      await publish('known');
+      await runNotify(cwd, webhookUrl);
+      await publish('known', 'first', 'second', 'third');
+
+      const partial = await runNotify(cwd, webhookUrl);
+      assert.equal(partial.code, 0, partial.output);
+      assert.match(partial.output, /2 Discord, 0 Telegram, 1 failed/);
+      assert.deepEqual((await readCache()).map(entry => entry.id), ['known', 'first', 'third']);
+
+      secondContestFails = false;
+      payloads.length = 0;
+      await runNotify(cwd, webhookUrl);
+      await runNotify(cwd, webhookUrl);
+      assert.deepEqual(sentUrls(payloads), ['https://source.example/second']);
+    }, statusFor);
+  });
+});
+
+test('the notify command keeps contests unsent when no channel is configured', async () => {
+  await withNotifyWorkspace(async ({ cwd, publish, readCache }) => {
+    await publish('known');
+    await runNotify(cwd, '');
+    await publish('known', 'added');
+    const result = await runNotify(cwd, '');
+    assert.equal(result.code, 0, result.output);
+    assert.match(result.output, /No notification channel is configured/);
+    assert.deepEqual(await readCache(), [{ id: 'known' }]);
+  });
+});
+
+test('the notify command does not send again when a contest leaves and returns', async () => {
+  await withNotifyWorkspace(async ({ cwd, publish }) => {
+    await withDiscordStub(async (webhookUrl, payloads) => {
+      await publish('known');
+      await runNotify(cwd, webhookUrl);
+      await publish('known', 'added');
+      await runNotify(cwd, webhookUrl);
+      await publish('known');
+      await runNotify(cwd, webhookUrl);
+      await publish('known', 'added');
+      await runNotify(cwd, webhookUrl);
+      assert.equal(payloads.length, 1);
+    });
+  });
+});
+
+test('the notify command stops on a damaged cache and keeps it', async () => {
+  await withNotifyWorkspace(async ({ cwd, cachePath, publish }) => {
+    await publish('known');
+    await fs.writeFile(cachePath, '[{"id":');
+    const result = await runNotify(cwd, '');
+    assert.equal(result.code, 1);
+    assert.equal(await fs.readFile(cachePath, 'utf8'), '[{"id":');
+  });
+});
+
+test('dispatchNotifications retries only the channel that failed', async () => {
+  const requestedHosts = [];
+  const deliveries = [];
+  const dispatch = (telegramOk, pendingChannelsById) => dispatchNotifications({
+    newContests: [{ id: 'contest' }],
+    discordWebhookUrl: 'https://discord.example/webhook',
+    telegramToken: 'test-token',
+    telegramChatId: 'test-chat',
+    pendingChannelsById,
+    onDelivered: async (id, pending) => { deliveries.push({ id, pending }); },
+    fetchFn: async url => {
+      const { host } = new URL(url);
+      requestedHosts.push(host);
+      return { ok: host === 'discord.example' || telegramOk, status: 500 };
+    },
+  });
+
+  const partial = await dispatch(false);
+  assert.equal(partial.failed, 1);
+  assert.deepEqual(deliveries, [{ id: 'contest', pending: ['telegram'] }]);
+
+  requestedHosts.length = 0;
+  await dispatch(true, new Map([['contest', ['telegram']]]));
+  assert.deepEqual(requestedHosts, ['api.telegram.org']);
+  assert.deepEqual(deliveries.at(-1), { id: 'contest', pending: [] });
+});
+
+test('dispatchNotifications does not log the webhook address or token', async context => {
+  const logged = [];
+  context.mock.method(console, 'error', (...parts) => { logged.push(parts.join(' ')); });
+  await dispatchNotifications({
+    newContests: [{ id: 'contest' }],
+    discordWebhookUrl: 'https://discord.example/private-path',
+    telegramToken: 'private-token',
+    telegramChatId: 'chat',
+    fetchFn: async url => { throw new TypeError(`Failed to parse URL from ${url}`); },
+  });
+  assert.equal(logged.length, 2);
+  assert.doesNotMatch(logged.join(' '), /private/);
 });

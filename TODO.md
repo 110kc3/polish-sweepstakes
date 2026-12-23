@@ -18,6 +18,13 @@ weekly community digest (`data/weekly-digest.md`), and pre-rendered listings.
 - [x] `node-html-parser` is 9.0.22 (from 6.1.13), which clears the four audit advisories. On 185 real posts from four sources the old and new parser gave identical text, links, entry steps, prizes and deadlines. 9.0.23 was only hours old and was not needed.
 - [ ] Check the [Scrape and Deploy run](https://github.com/110kc3/polish-sweepstakes/actions/workflows/deploy.yml) for this push once at the next session.
 
+## Previous completed batch — 2026-12-23 (Notification delivery state)
+
+- [x] `npm run notify` records a contest only after a channel accepted the message. A failed message is sent again on the next run. When one channel fails, only that channel is tried again.
+- [x] Contests stay unsent while no channel is configured. A contest that leaves the dataset and returns is not sent twice. A damaged `data/.notified_cache.json` stops the command instead of starting a new baseline.
+- [x] Error output shows the HTTP status or error code, not the webhook address or token.
+- A crash or timeout after a channel accepted a message, but before the record is saved, can still cause one duplicate.
+
 ## Previous completed batch — 2026-12-23 (Notification command)
 
 - [x] `npm run notify` reads the `items` list of `data/lotteries.json`. Before, it treated the whole file as a list and always stopped with a `TypeError`, so it never sent a message.
