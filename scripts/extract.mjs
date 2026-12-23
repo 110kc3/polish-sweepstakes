@@ -316,6 +316,14 @@ export function statusFor(deadline) {
   return deadline >= todayInWarsaw() ? 'active' : 'ended';
 }
 
+export function deadlineAfterPublication(deadline, publishedAt) {
+  const published = publishedAt ? new Date(publishedAt) : null;
+  if (!deadline || !published || Number.isNaN(published.getTime())) return deadline || null;
+  const publishedDate = String(publishedAt).match(/^\d{4}-\d{2}-\d{2}/)?.[0]
+    || published.toISOString().slice(0, 10);
+  return deadline < publishedDate ? null : deadline;
+}
+
 export function monthsAgoISO(months) {
   const d = new Date();
   d.setMonth(d.getMonth() - months);

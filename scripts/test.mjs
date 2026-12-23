@@ -6,6 +6,7 @@ import {
   allDates,
   bestSummary,
   cleanArticleText,
+  deadlineAfterPublication,
   extractDeadline,
   extractEntrySummary,
   extractEntrySection,
@@ -424,6 +425,50 @@ test('mergeDuplicates unions tags across sources', () => {
     item({ source: 'wygrajta', tags: { nagroda: ['ksiazka'], temat: ['literackie'] } }),
   ], silent);
   assert.deepEqual(out.tags, { nagroda: ['ksiazka', 'pieniadze'], temat: ['literackie'] });
+});
+
+const ended = '2026-01-20';
+const nextYear = '2999-01-20';
+
+test('mergeDuplicates keeps yearly editions with the same title apart', () => {
+  for (const [first, second] of [[ended, nextYear], [nextYear, ended]]) {
+    const merged = mergeDuplicates([
+      item({ source: 'fajnekonkursy', deadline: first, status: statusFor(first) }),
+      item({ source: 'ofree', deadline: second, status: statusFor(second) }),
+    ], silent);
+    assert.deepEqual(merged.map((i) => [i.deadline, i.status]).sort(), [[ended, 'ended'], [nextYear, 'active']]);
+    assert.ok(merged.every((i) => !i.alsoOn));
+  }
+});
+
+test('mergeDuplicates adds an undated listing to the latest edition', () => {
+  const merged = mergeDuplicates([
+    item({ source: 'fajnekonkursy' }),
+    item({ source: 'ofree', deadline: ended }),
+    item({ source: 'pepper', deadline: nextYear }),
+  ], silent);
+  assert.equal(merged.length, 2);
+  const latest = merged.find((i) => i.deadline === nextYear);
+  assert.equal(latest.source, 'fajnekonkursy');
+  assert.deepEqual(latest.alsoOn.map((i) => i.source), ['pepper']);
+});
+
+test('mergeDuplicates still merges sources that disagree by a few weeks', () => {
+  const merged = mergeDuplicates([
+    item({ source: 'ofree', deadline: '2999-02-20' }),
+    item({ source: 'fajnekonkursy', deadline: nextYear }),
+  ], silent);
+  assert.deepEqual(merged.map((i) => i.deadline), [nextYear]);
+});
+
+test('deadlineAfterPublication rejects only a deadline before the publication day', () => {
+  assert.equal(deadlineAfterPublication('2010-12-31', '2026-07-20T10:30:00'), null);
+  assert.equal(deadlineAfterPublication('2026-07-20', '2026-07-20T23:30:00'), '2026-07-20');
+  assert.equal(deadlineAfterPublication('2026-10-31', 'Sun, 08 Nov 2026 20:54:13 +0000'), null);
+  assert.equal(deadlineAfterPublication('2026-12-31', 'Sun, 08 Nov 2026 20:54:13 +0000'), '2026-12-31');
+  assert.equal(deadlineAfterPublication('2010-12-31', null), '2010-12-31');
+  assert.equal(deadlineAfterPublication('2010-12-31', 'unknown'), '2010-12-31');
+  assert.equal(deadlineAfterPublication(null, '2026-07-20T10:30:00'), null);
 });
 
 test('mergeDuplicates leaves distinct contests alone', () => {

@@ -11,7 +11,14 @@ The build produces the static site, offline service worker, RSS 2.0 feed (`feed.
 flat CSV export (`data/lotteries.csv`), PWA manifest (`manifest.webmanifest`), compact AI agent digest (`data/active.md`),
 weekly community digest (`data/weekly-digest.md`), and pre-rendered listings.
 
-## Current completed batch — 2026-12-23 (Notification command)
+## Current completed batch — 2026-12-23 (Low repairs)
+
+- [x] A deadline before the publication date is stored as unknown, not as ended. Four records of the 22 December live dataset had such a date. The usual age limits then remove old undated records. The next scrape applies the rule.
+- [x] Listings with the same title stay separate when their deadlines are more than 120 days apart, so last year's edition cannot hide the current one. Smaller differences still merge. An undated listing joins the latest edition.
+- [x] `node-html-parser` is 9.0.22 (from 6.1.13), which clears the four audit advisories. On 185 real posts from four sources the old and new parser gave identical text, links, entry steps, prizes and deadlines. 9.0.23 was only hours old and was not needed.
+- [ ] Check the [Scrape and Deploy run](https://github.com/110kc3/polish-sweepstakes/actions/workflows/deploy.yml) for this push once at the next session.
+
+## Previous completed batch — 2026-12-23 (Notification command)
 
 - [x] `npm run notify` reads the `items` list of `data/lotteries.json`. Before, it treated the whole file as a list and always stopped with a `TypeError`, so it never sent a message.
 - [x] Messages link to the source page when a contest has no organizer or rules link. A dataset without an `items` list now stops the command with an error.

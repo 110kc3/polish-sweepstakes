@@ -8,6 +8,7 @@ import {
   STALE_UNDATED_MONTHS,
   PEPPER_UNDATED_DAYS,
   bestSummary,
+  deadlineAfterPublication,
   extractDeadline,
   extractEntrySummary,
   extractEntrySection,
@@ -258,7 +259,9 @@ async function fetchRssItems(sourceCfg) {
 function normalizeRssItem(source, item) {
   const combined = stripText(item.description || '');
   const links = extractLinks(item.description || '', item.link);
-  const deadline = extractDeadline(`${stripText(item.title)} ${combined}`, item.pubDate);
+  const deadline = deadlineAfterPublication(
+    extractDeadline(`${stripText(item.title)} ${combined}`, item.pubDate), item.pubDate,
+  );
   const published = item.pubDate ? new Date(item.pubDate) : null;
   const sourceId = sourceIdFrom(item, source.idPattern);
 
@@ -304,7 +307,7 @@ function normalizePost(source, post, termMaps) {
 
   const combined = `${excerptText} ${contentText}`.trim();
 
-  const deadline = extractDeadline(combined);
+  const deadline = deadlineAfterPublication(extractDeadline(combined), post.date);
   const prizeSummary = extractPrizeSummary(combined);
 
   const nativeSlugs = [
@@ -448,7 +451,7 @@ async function fetchArticleDetail(url, selector) {
 function normalizeCptItem(source, item, detail) {
   const excerptText = stripText(item?.excerpt?.rendered || '');
   const text = `${excerptText} ${detail?.text || ''}`.trim();
-  const deadline = detail?.deadline || extractDeadline(text);
+  const deadline = deadlineAfterPublication(detail?.deadline || extractDeadline(text), item.date);
   const nativeTags = buildTags({ nativeSlugs: (item.class_list || []).filter(isTaxonomyClass) });
   const tags = detail?.tags
     ? mergeTags(detail.tags, nativeTags)
@@ -512,6 +515,24 @@ async function loadDetailCache(dataPath) {
   return cache;
 }
 
+const EDITION_GAP_DAYS = 120;
+
+function splitByEdition(group) {
+  const dated = group.filter((it) => it.deadline).sort((a, b) => a.deadline.localeCompare(b.deadline));
+  const undated = group.filter((it) => !it.deadline);
+  if (!dated.length) return [undated];
+  const editions = [];
+  let previous = -Infinity;
+  for (const it of dated) {
+    const time = Date.parse(it.deadline);
+    if (time - previous > EDITION_GAP_DAYS * 86400000) editions.push([]);
+    editions.at(-1).push(it);
+    previous = time;
+  }
+  editions.at(-1).push(...undated);
+  return editions;
+}
+
 export function mergeDuplicates(items, log = console.log) {
   const groups = new Map();
   const singles = [];
@@ -527,7 +548,7 @@ export function mergeDuplicates(items, log = console.log) {
   let mergedCount = 0;
   let mergedTitles = 0;
 
-  for (const group of groups.values()) {
+  for (const group of [...groups.values()].flatMap(splitByEdition)) {
     if (group.length === 1) { merged.push(group[0]); continue; }
 
     group.sort((a, b) => (SOURCE_PRIORITY.get(a.source) ?? 99) - (SOURCE_PRIORITY.get(b.source) ?? 99));
@@ -580,7 +601,8 @@ export async function main({ sources = SOURCES, dataPath = 'data/lotteries.json'
               if (detail.purchaseRequired) continue;
               normalized.links.organizer ||= detail.links.organizer;
               normalized.links.regulamin ||= detail.links.regulamin;
-              normalized.deadline = detail.deadline || normalized.deadline;
+              normalized.deadline = deadlineAfterPublication(detail.deadline, normalized.publishedAt)
+                || normalized.deadline;
               normalized.status = statusFor(normalized.deadline);
               normalized.tags = mergeTags(normalized.tags, detail.tags || buildTags({ text: detail.text }));
               normalized.entry.summary = bestSummary(normalized.entry.summary, detail.entrySummary);

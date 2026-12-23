@@ -330,3 +330,33 @@ test('e-Konkursy fixture filters purchase-required items and enriches free entri
   assert.equal(data.items[0].links.organizer, 'https://organizer.example/contest');
   assert.equal(data.items[0].links.regulamin, 'https://organizer.example/regulamin.pdf');
 });
+
+test('a deadline before the publication date is unknown for every source type', async t => {
+  const today = new Date().toISOString();
+  const wrong = 'Wygraj aparat. Prace przyjmujemy do 31.12.2010.';
+  const { dir, base } = await fixture(t, (req, res) => {
+    if (req.url === '/feed') return res.end(`<rss><channel>${['corrected', 'wrong'].map(name => `<item><title>Konkurs fotograficzny ${name}</title><link>${base}/${name}</link><guid>${name}</guid><description>${wrong}</description><pubDate>${new Date().toUTCString()}</pubDate></item>`).join('')}</channel></rss>`);
+    if (req.url.startsWith('/posts') || req.url.startsWith('/cpt')) return res.end(JSON.stringify([{
+      id: 1, date: today, modified: today, link: `${base}/wrong`, class_list: [],
+      title: { rendered: `Konkurs literacki ${req.url.slice(1, 4)}` },
+      content: { rendered: `<p>${wrong}</p>` }, excerpt: { rendered: wrong },
+    }]));
+    if (req.url.startsWith('/wp-json')) return res.end('[]');
+    const deadline = req.url === '/corrected' ? '31.12.2999' : '31.12.2010';
+    res.end(`<article class="konkurs-post"><div class="content"><p>Termin: do ${deadline}</p></div></article>`);
+  });
+  const dataPath = path.join(dir, 'lotteries.json');
+  const sources = [
+    { source: 'aktualnekonkursy', type: 'rss', feedUrl: base + '/feed', detailSelector: 'article' },
+    { source: 'wygrajta', type: 'wp', baseUrl: base, wpPostsEndpoint: '/posts', maxPages: 1 },
+    { source: 'konkursiada', type: 'wp-cpt', baseUrl: base, wpPostsEndpoint: '/cpt', maxPages: 1 },
+  ];
+  await scrape({ dataPath, sources });
+  const { items } = JSON.parse(await fs.readFile(dataPath, 'utf8'));
+  assert.deepEqual(items.map(i => [i.id, i.deadline, i.status]).sort(), [
+    ['aktualnekonkursy:corrected', '2999-12-31', 'active'],
+    ['aktualnekonkursy:wrong', null, 'unknown'],
+    ['konkursiada:1', null, 'unknown'],
+    ['wygrajta:1', null, 'unknown'],
+  ]);
+});
