@@ -11,7 +11,13 @@ The build produces the static site, offline service worker, RSS 2.0 feed (`feed.
 flat CSV export (`data/lotteries.csv`), PWA manifest (`manifest.webmanifest`), compact AI agent digest (`data/active.md`),
 weekly community digest (`data/weekly-digest.md`), and pre-rendered listings.
 
-## Current completed batch — 2026-12-23 (Service worker freshness)
+## Current completed batch — 2026-12-23 (Date repairs)
+
+- [x] The `72h` and `new` presets use UTC date arithmetic, so visitors in Poland no longer lose one day. `scripts/preset.test.mjs` runs the real `site/app.js` functions in four time zones.
+- [x] A date range without a year (`2.01. - 15.01.`) takes the year whose range is closest to the publication date. December announcements of January contests, and January posts about ranges that began in December, now get the correct year.
+- [x] The committed and live datasets contained no record with a wrong year from this rule, so no data repair was needed.
+
+## Previous completed batch — 2026-12-23 (Service worker freshness)
 
 - [x] `site/sw.js` is network-first for pages, code, data and feeds, with an offline fallback. The old worker kept returning visitors on their first cached version.
 - [x] The `sweepstakes-v2` cache replaces `sweepstakes-v1`. A browser with the old worker shows the old page once more, then new content from the next page load.

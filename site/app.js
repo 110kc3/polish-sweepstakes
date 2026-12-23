@@ -13,8 +13,8 @@ const els = {
 let activePreset = 'all';
 
 function addDaysToWarsawDate(todayStr, days) {
-  const d = new Date(todayStr + 'T00:00:00');
-  d.setDate(d.getDate() + days);
+  const d = new Date(todayStr + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
 

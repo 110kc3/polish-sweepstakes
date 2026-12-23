@@ -83,6 +83,21 @@ export function parsePolishDateToISO(dmy) {
   return iso;
 }
 
+function rangeEndNearestPublication([startDay, startMonth, endDay, endMonth], published) {
+  const publishedTime = published.getTime();
+  const yearsCrossed = Number(endMonth) < Number(startMonth) ? 1 : 0;
+  const candidates = [-1, 0, 1].flatMap((offset) => {
+    const startYear = published.getUTCFullYear() + offset;
+    const end = parsePolishDateToISO(`${endDay}.${endMonth}.${startYear + yearsCrossed}`);
+    if (!end) return [];
+    const start = parsePolishDateToISO(`${startDay}.${startMonth}.${startYear}`) || end;
+    const distance = Math.max(Date.parse(start) - publishedTime, publishedTime - Date.parse(end), 0);
+    return [{ end, distance }];
+  });
+  candidates.sort((a, b) => a.distance - b.distance);
+  return candidates[0]?.end || null;
+}
+
 export function extractDeadline(text, referenceDate = null) {
   const t = text || '';
 
@@ -98,8 +113,7 @@ export function extractDeadline(text, referenceDate = null) {
   if (published && Number.isFinite(published.getTime())) {
     const range = t.match(/\b(\d{1,2})\.\s*(\d{1,2})\.?\s*[-–—]\s*(\d{1,2})\.\s*(\d{1,2})\.(?!\s*\d)/);
     if (range) {
-      const year = published.getUTCFullYear() + (Number(range[4]) < Number(range[2]) ? 1 : 0);
-      const iso = parsePolishDateToISO(`${range[3]}.${range[4]}.${year}`);
+      const iso = rangeEndNearestPublication(range.slice(1), published);
       if (iso) return iso;
     }
   }

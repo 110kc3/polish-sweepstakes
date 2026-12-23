@@ -190,6 +190,23 @@ test('yearless contest ranges use the publication year and handle winter rollove
   assert.equal(extractDeadline('Konkurs 21.09. - 31.02.', '2026-09-21'), null);
 });
 
+test('a range without a year takes the year closest to its publication', () => {
+  const cases = [
+    ['Konkurs trwa 2.01. - 15.01. Wygraj', '2026-12-30', '2027-01-15'],
+    ['Konkurs trwa 2.01. - 15.01. Wygraj', '2027-01-03', '2027-01-15'],
+    ['Konkurs trwa 28.12. - 10.01.', '2026-12-30', '2027-01-10'],
+    ['Konkurs trwa 28.12. - 10.01.', '2027-01-02', '2027-01-10'],
+    ['Konkurs trwał 2.12. - 15.12.', '2026-12-17', '2026-12-15'],
+    ['Konkurs trwał 20.12. - 31.12.', '2027-01-02', '2026-12-31'],
+    ['Konkurs trwa 10.01. - 31.12.', '2026-01-08', '2026-12-31'],
+    ['Konkurs trwa 1.02. - 30.11.', '2026-10-15', '2026-11-30'],
+    ['Konkurs trwa 1.02. - 29.02.', '2028-01-20', '2028-02-29'],
+  ];
+  for (const [text, published, expected] of cases) {
+    assert.equal(extractDeadline(text, published), expected, `${text} published ${published}`);
+  }
+});
+
 test('Pepper rejects discussions and swaps while retaining contest announcements', () => {
   for (const title of ['Jak Pepper robi w bambuko z nagrodami voucherami', 'Jak odebrać voucher od Peppera?',
     'jak długo są ważne wouchery z wygranych ?', 'Oddam kupon 10% Ostrovit', 'Rozdam 400 żabsów za free',

@@ -1,6 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import vm from 'node:vm';
+import { execFileSync } from 'node:child_process';
+
+const appSource = fs.readFileSync('site/app.js', 'utf8');
+
+function topLevelFunction(name) {
+  const source = appSource.match(new RegExp(`^function ${name}\\([\\s\\S]*?^}`, 'm'))?.[0];
+  assert.ok(source, `site/app.js must define ${name}`);
+  return source;
+}
+
+const presetSource = ['itemTagSlugs', 'addDaysToWarsawDate', 'matchesPreset'].map(topLevelFunction).join('\n');
+const { matchesPreset } = vm.runInNewContext(`${tagKindsSource()}\n${presetSource}\n({ matchesPreset })`);
+
+function tagKindsSource() {
+  return appSource.match(/^let tagKinds = .*$/m)[0];
+}
 
 test('site/app.js implements matchesPreset and addDaysToWarsawDate', () => {
   const code = fs.readFileSync('site/app.js', 'utf8');
@@ -11,32 +28,6 @@ test('site/app.js implements matchesPreset and addDaysToWarsawDate', () => {
 });
 
 test('preset matching logic works as specified', () => {
-  function addDaysToWarsawDate(todayStr, days) {
-    const d = new Date(todayStr + 'T00:00:00');
-    d.setDate(d.getDate() + days);
-    return d.toISOString().slice(0, 10);
-  }
-
-  function matchesPreset(it, preset, today) {
-    if (!preset || preset === 'all') return true;
-    if (preset === '72h') {
-      const limit = addDaysToWarsawDate(today, 3);
-      return Boolean(it.deadline && it.deadline >= today && it.deadline <= limit);
-    }
-    if (preset === 'high-value') {
-      return (it.prize?.value || 0) >= 5000;
-    }
-    if (preset === 'new') {
-      const limit = addDaysToWarsawDate(today, -7);
-      return Boolean(it.publishedAt && it.publishedAt.slice(0, 10) >= limit);
-    }
-    if (preset === 'vouchers') {
-      const slugs = (it.tags?.nagroda || []);
-      return slugs.includes('voucher') || slugs.includes('karta-podarunkowa') || slugs.includes('bony');
-    }
-    return true;
-  }
-
   const today = '2026-11-04';
 
   assert.equal(matchesPreset({ deadline: '2026-11-05' }, '72h', today), true);
@@ -56,6 +47,16 @@ test('preset matching logic works as specified', () => {
   assert.equal(matchesPreset({ tags: { nagroda: ['karta-podarunkowa'] } }, 'vouchers', today), true);
   assert.equal(matchesPreset({ tags: { nagroda: ['gotowka'] } }, 'vouchers', today), false);
 });
+
+for (const timeZone of ['UTC', 'Europe/Warsaw', 'America/New_York', 'Pacific/Auckland']) {
+  test(`preset limits do not depend on the visitor time zone (${timeZone})`, () => {
+    const script = `${topLevelFunction('addDaysToWarsawDate')}
+      console.log([['2026-12-23', 3], ['2026-12-23', -7], ['2026-12-30', 3], ['2026-03-28', 3]]
+        .map(([day, days]) => addDaysToWarsawDate(day, days)).join());`;
+    const limits = execFileSync(process.execPath, ['-e', script], { env: { ...process.env, TZ: timeZone }, encoding: 'utf8' });
+    assert.equal(limits.trim(), '2026-12-26,2026-12-16,2027-01-02,2026-03-31');
+  });
+}
 
 test('site/index.html includes presetChips container and chips', () => {
   const html = fs.readFileSync('site/index.html', 'utf8');
