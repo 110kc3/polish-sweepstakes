@@ -91,10 +91,10 @@ flowchart TD
 - **Technical Specification:**
   - **Service Worker:** Registered `site/sw.js` with scope `./`.
   - **Caching Strategies:**
-    - **Stale-While-Revalidate:** HTML (`index.html`), CSS (`styles.css`), JS (`app.js`), SVG icons (`favicon.svg`, `og-image.svg`), manifest (`manifest.webmanifest`).
-    - **Stale-While-Revalidate with Cache Fallback:** `data/lotteries.json`.
-  - **Cache Versioning:** Cache name keyed to application version (`sweepstakes-v1`) with automatic pruning of outdated cache entries on activate.
-  - **Verification:** Tested in `scripts/sw.test.mjs`.
+    - **Network-first with offline fallback (since 2026-12-23):** every page, script, style, data file and feed under the site scope.
+    - **Precached for offline use:** the listing page, `styles.css`, `app.js`, icons, manifest and `data/lotteries.json`. Other files are available offline after one online visit.
+  - **Cache Versioning:** `sweepstakes-v2`. Activation deletes older `sweepstakes-` caches and keeps caches of other projects on the same origin. Normal releases need no version change; raise it when the precache list or storage format changes.
+  - **Verification:** `scripts/sw.test.mjs` runs the worker in a simulated browser (`scripts/service-worker-simulator.mjs`), including an upgrade from the `sweepstakes-v1` cache.
 
 ---
 

@@ -11,7 +11,14 @@ The build produces the static site, offline service worker, RSS 2.0 feed (`feed.
 flat CSV export (`data/lotteries.csv`), PWA manifest (`manifest.webmanifest`), compact AI agent digest (`data/active.md`),
 weekly community digest (`data/weekly-digest.md`), and pre-rendered listings.
 
-## Current completed batch — 2026-11-04 (Quick-Filter Preset Chips)
+## Current completed batch — 2026-12-23 (Service worker freshness)
+
+- [x] `site/sw.js` is network-first for pages, code, data and feeds, with an offline fallback. The old worker kept returning visitors on their first cached version.
+- [x] The `sweepstakes-v2` cache replaces `sweepstakes-v1`. A browser with the old worker shows the old page once more, then new content from the next page load.
+- [x] `scripts/sw.test.mjs` checks behaviour instead of matching text. All 94 tests and 18 browser smoke checks pass; a Chromium upgrade from the old worker and an offline reload also passed.
+- [ ] Check the [Scrape and Deploy run](https://github.com/110kc3/polish-sweepstakes/actions/workflows/deploy.yml) for this push once at the next session.
+
+## Previous completed batch — 2026-11-04 (Quick-Filter Preset Chips)
 
 Implemented Feature 2 from `ROADMAP.md`:
 - [x] Added horizontal `.preset-chips-bar` to `site/index.html` with preset chips: `72h` (🔥 Kończące się w 72h), `high-value` (💰 Pula > 5 000 zł), `new` (✨ Nowe w tym tygodniu), and `vouchers` (🎁 Bony i vouchery).

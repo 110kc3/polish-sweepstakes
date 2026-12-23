@@ -1,62 +1,69 @@
-const CACHE_NAME = 'sweepstakes-v1';
-const STATIC_ASSETS = [
+const CACHE_PREFIX = 'sweepstakes-';
+const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const SCOPE = self.registration.scope;
+const OFFLINE_FILES = [
   './',
-  'index.html',
   'styles.css',
   'app.js',
   'manifest.webmanifest',
   'favicon.svg',
-  'og-image.svg'
+  'og-image.svg',
+  'data/lotteries.json'
 ];
 
+function cacheKeyFor(request) {
+  if (request.method !== 'GET' || !request.url.startsWith(SCOPE)) return null;
+  const url = new URL(request.url);
+  const address = url.origin + url.pathname;
+  return address === `${SCOPE}index.html` ? SCOPE : address;
+}
+
+async function precacheOfflineFiles() {
+  const cache = await caches.open(CACHE_NAME);
+  await cache.addAll(OFFLINE_FILES.map((file) => new Request(new URL(file, SCOPE), { cache: 'reload' })));
+}
+
+async function deleteOldSiteCaches() {
+  const names = await caches.keys();
+  await Promise.all(names
+    .filter((name) => name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME)
+    .map((name) => caches.delete(name)));
+}
+
+async function storeCopy(key, response) {
+  const cache = await caches.open(CACHE_NAME);
+  await cache.put(key, response);
+}
+
+async function readCopy(key) {
+  const cache = await caches.open(CACHE_NAME);
+  return cache.match(key);
+}
+
+async function networkFirst(event, key) {
+  try {
+    const fresh = await fetch(event.request, { cache: 'no-cache' });
+    if (fresh.status === 200 && !fresh.redirected) {
+      event.waitUntil(storeCopy(key, fresh.clone()).catch(() => undefined));
+    }
+    if (fresh.status >= 500) return (await readCopy(key)) || fresh;
+    return fresh;
+  } catch (error) {
+    const offlineCopy = await readCopy(key);
+    if (offlineCopy) return offlineCopy;
+    throw error;
+  }
+}
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).then(() => self.skipWaiting())
-  );
+  event.waitUntil(precacheOfflineFiles().then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
-    ).then(() => self.clients.claim())
-  );
+  event.waitUntil(deleteOldSiteCaches().then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
-  const url = new URL(event.request.url);
-
-  if (url.pathname.endsWith('data/lotteries.json')) {
-    event.respondWith(
-      caches.open(CACHE_NAME).then(async (cache) => {
-        const cachedResponse = await cache.match(event.request);
-        const fetchPromise = fetch(event.request)
-          .then((networkResponse) => {
-            if (networkResponse && networkResponse.status === 200) {
-              cache.put(event.request, networkResponse.clone());
-            }
-            return networkResponse;
-          })
-          .catch(() => cachedResponse);
-        return cachedResponse || fetchPromise;
-      })
-    );
-    return;
-  }
-
-  event.respondWith(
-    caches.match(event.request).then((cached) => {
-      return (
-        cached ||
-        fetch(event.request).then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
-            const clone = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-          }
-          return networkResponse;
-        })
-      );
-    })
-  );
+  const key = cacheKeyFor(event.request);
+  if (key) event.respondWith(networkFirst(event, key));
 });
