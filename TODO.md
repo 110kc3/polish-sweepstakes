@@ -11,7 +11,14 @@ The build produces the static site, offline service worker, RSS 2.0 feed (`feed.
 flat CSV export (`data/lotteries.csv`), PWA manifest (`manifest.webmanifest`), compact AI agent digest (`data/active.md`),
 weekly community digest (`data/weekly-digest.md`), and pre-rendered listings.
 
-## Current completed batch — 2026-12-23 (Date repairs)
+## Current completed batch — 2026-12-23 (Notification command)
+
+- [x] `npm run notify` reads the `items` list of `data/lotteries.json`. Before, it treated the whole file as a list and always stopped with a `TypeError`, so it never sent a message.
+- [x] Messages link to the source page when a contest has no organizer or rules link. A dataset without an `items` list now stops the command with an error.
+- [x] `scripts/notify.test.mjs` runs the real command on the committed dataset with a local webhook stub. No real Discord or Telegram message was sent.
+- The first run only records the known contests. No workflow runs this command.
+
+## Previous completed batch — 2026-12-23 (Date repairs)
 
 - [x] The `72h` and `new` presets use UTC date arithmetic, so visitors in Poland no longer lose one day. `scripts/preset.test.mjs` runs the real `site/app.js` functions in four time zones.
 - [x] A date range without a year (`2.01. - 15.01.`) takes the year whose range is closest to the publication date. December announcements of January contests, and January posts about ranges that began in December, now get the correct year.

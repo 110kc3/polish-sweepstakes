@@ -1,5 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import {
   findNewContests,
   escapeTelegramMarkdown,
@@ -28,7 +34,7 @@ test('buildDiscordPayload constructs valid embed with prize and deadline', () =>
     id: 'test-1',
     title: 'Wielki konkurs kawowy',
     source: 'konkursyblisko',
-    sourceUrl: 'https://example.com/contest',
+    url: 'https://example.com/contest',
     deadline: '2026-12-31',
     prize: {
       summary: 'Ekspres do kawy',
@@ -58,7 +64,7 @@ test('formatTelegramMessage formats valid MarkdownV2 message', () => {
   const item = {
     id: 'test-2',
     title: 'Konkurs foto 2026',
-    sourceUrl: 'https://example.com/photo',
+    url: 'https://example.com/photo',
     deadline: '2026-11-30',
     prize: {
       summary: 'Aparat fotograficzny',
@@ -113,4 +119,81 @@ test('dispatchNotifications sends to Discord and Telegram when configured', asyn
   assert.equal(results.discordSent, 2);
   assert.equal(results.telegramSent, 2);
   assert.equal(calls.length, 4);
+});
+
+const NOTIFY_SCRIPT = fileURLToPath(new URL('./notify.mjs', import.meta.url));
+const COMMITTED_DATASET = new URL('../data/lotteries.json', import.meta.url);
+
+async function runNotify(cwd, discordWebhookUrl) {
+  const { TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, ...env } = process.env;
+  env.DISCORD_WEBHOOK_URL = discordWebhookUrl;
+  const child = spawn(process.execPath, [NOTIFY_SCRIPT], { cwd, env });
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  child.stderr.on('data', chunk => { output += chunk; });
+  const code = await new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', resolve);
+  });
+  return { code, output };
+}
+
+async function withDiscordStub(run) {
+  const payloads = [];
+  const server = http.createServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    payloads.push(JSON.parse(body));
+    response.writeHead(204).end();
+  });
+  await new Promise(resolve => { server.listen(0, '127.0.0.1', resolve); });
+  try {
+    await run(`http://127.0.0.1:${server.address().port}/webhook`, payloads);
+  } finally {
+    await new Promise(resolve => { server.close(resolve); });
+  }
+}
+
+test('the notify command reports contests added to the published dataset', async () => {
+  const dataset = JSON.parse(await fs.readFile(COMMITTED_DATASET, 'utf8'));
+  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'notify-'));
+  const dataPath = path.join(cwd, 'data', 'lotteries.json');
+  const cachePath = path.join(cwd, 'data', '.notified_cache.json');
+  const added = { ...dataset.items[0], id: 'test:new', url: 'https://source.example/new', links: { organizer: null, regulamin: null } };
+  try {
+    await fs.mkdir(path.dirname(dataPath));
+    await fs.writeFile(dataPath, JSON.stringify(dataset));
+    await withDiscordStub(async (webhookUrl, payloads) => {
+      const baseline = await runNotify(cwd, webhookUrl);
+      assert.equal(baseline.code, 0, baseline.output);
+      assert.equal(JSON.parse(await fs.readFile(cachePath, 'utf8')).length, dataset.items.length);
+      assert.equal(payloads.length, 0);
+
+      await fs.writeFile(dataPath, JSON.stringify({ ...dataset, items: [added, ...dataset.items] }));
+      const update = await runNotify(cwd, webhookUrl);
+      assert.equal(update.code, 0, update.output);
+      assert.match(update.output, /Found 1 new contests/);
+      assert.equal(payloads.length, 1);
+      assert.equal(payloads[0].embeds[0].url, 'https://source.example/new');
+
+      const repeat = await runNotify(cwd, webhookUrl);
+      assert.equal(repeat.code, 0, repeat.output);
+      assert.equal(payloads.length, 1);
+    });
+  } finally {
+    await fs.rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test('the notify command fails on a dataset without an items list', async () => {
+  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'notify-'));
+  try {
+    await fs.mkdir(path.join(cwd, 'data'));
+    await fs.writeFile(path.join(cwd, 'data', 'lotteries.json'), '{}');
+    const result = await runNotify(cwd, '');
+    assert.equal(result.code, 1);
+    assert.match(result.output, /has no items list/);
+  } finally {
+    await fs.rm(cwd, { recursive: true, force: true });
+  }
 });

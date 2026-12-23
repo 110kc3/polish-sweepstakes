@@ -11,10 +11,14 @@ export function escapeTelegramMarkdown(text) {
   return String(text || '').replace(/[_*[\]()~`>#+\-=|{}.!\\]/g, '\\$&');
 }
 
+function contestLink(item) {
+  return item.links?.organizer || item.links?.regulamin || item.url || '';
+}
+
 export function buildDiscordPayload(item) {
   const prizeVal = item.prize?.value ? ` (~${item.prize.value} zł)` : '';
   const prizeText = (item.prize?.summary || 'Brak opisu') + prizeVal;
-  const link = item.links?.organizer || item.links?.rules || item.sourceUrl || '';
+  const link = contestLink(item);
   return {
     embeds: [{
       title: `🎁 Nowy konkurs bez zakupu: ${item.title || 'Bez tytułu'}`,
@@ -33,7 +37,7 @@ export function buildDiscordPayload(item) {
 export function formatTelegramMessage(item) {
   const prizeVal = item.prize?.value ? ` (~${item.prize.value} zł)` : '';
   const prizeText = (item.prize?.summary || 'Brak opisu') + prizeVal;
-  const link = item.links?.organizer || item.links?.rules || item.sourceUrl || '';
+  const link = contestLink(item);
   return `🎁 *Nowy konkurs bez zakupu*\n\n` +
          `*Tytuł:* ${escapeTelegramMarkdown(item.title || '')}\n` +
          `*Nagroda:* ${escapeTelegramMarkdown(prizeText)}\n` +
@@ -95,18 +99,27 @@ export async function dispatchNotifications({
   return results;
 }
 
+export function datasetItems(dataset) {
+  if (!Array.isArray(dataset?.items)) {
+    throw new Error('data/lotteries.json has no items list');
+  }
+  return dataset.items;
+}
+
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 if (isMain) {
   const dataPath = path.resolve(process.cwd(), 'data/lotteries.json');
   const cachePath = path.resolve(process.cwd(), 'data/.notified_cache.json');
 
-  let currentItems = [];
+  let datasetText;
   try {
-    currentItems = JSON.parse(await fs.readFile(dataPath, 'utf8'));
-  } catch {
+    datasetText = await fs.readFile(dataPath, 'utf8');
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
     console.log('No data/lotteries.json found; skipping notifications.');
     process.exit(0);
   }
+  const currentItems = datasetItems(JSON.parse(datasetText));
 
   let previousItems = [];
   try {
